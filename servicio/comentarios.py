@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-comentarios.py · respuestas a comentarios de Instagram, en borrador · v0.1 (26/11/2026)
+comentarios.py · respuestas a comentarios de Instagram, en borrador · v0.2 (1/12/2026)
+
+v0.2 (1/12/2026): «Comentá CARTA». Ficha IA/PROPUESTA_comenta-CARTA_2026-12-01.md, OK de Fabricio con la opción B
+(«OK, va con B»): un comentario que es la palabra CARTA (3 palabras o menos) devuelve el estado «carta» con los dos
+textos fijos aprobados, sin llamar al modelo; n8n publica la respuesta y manda el mensaje privado solo.
 
 Ficha aprobada por Fabricio el 26/11/2026 («OK a la ficha»): IA/PROPUESTA_n8n_comentarios-instagram_2026-11-26.md.
 Regla de tono: Identidad, fila «Sombra y empatía en las respuestas a comentarios» («Sí, va»).
@@ -16,6 +20,7 @@ Estados:
   sin_respuesta insulto o spam: se sugiere no responder
   frenado       el revisor no lo pasó dos veces: Fabricio escribe o descarta
   error         algo falló; n8n reintenta en la vuelta siguiente
+  carta         pidió CARTA: textos fijos aprobados una vez; n8n los manda solos (v0.2)
 """
 from __future__ import annotations
 import json, os, re
@@ -28,7 +33,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 PROMPT_ESCRIBE = open(os.path.join(AQUI, "prompts", "comentario_v0.1.md"), encoding="utf-8").read()
 PROMPT_REVISA = open(os.path.join(AQUI, "prompts", "revisor_comentario_v0.1.md"), encoding="utf-8").read()
 TZ_AR = pytz.timezone("America/Argentina/Buenos_Aires")
-VERSION = "comentarios v0.1"
+VERSION = "comentarios v0.2"
 
 TIPOS = ["elogio", "pregunta_dato", "pide_lectura", "sombra_propia", "esceptico", "delicado",
          "conversacion", "insulto", "spam"]
@@ -46,6 +51,19 @@ ESQ_REVISA = {"type": "object", "additionalProperties": False, "required": ["pas
 CRISIS_PUBLICA = ("Lo que escribís me importa más que cualquier lectura. Si estás pasando algo muy difícil, "
                   "hablá ahora con alguien: en findahelpline.com están las líneas gratis de tu país. "
                   "Y si querés, escribime por mensaje.")
+
+# «Comentá CARTA» (v0.2): textos aprobados por Fabricio el 1/12/2026 (ficha, sección 3). Cambiarlos lleva su OK.
+CARTA_PUBLICA = "Te escribí por mensaje. Si no lo ves, fijate en Solicitudes."
+CARTA_PRIVADO = ("Hola, soy El Brujo. Me pediste la carta: acá me podés hacer tu pregunta, gratis.\n"
+                 "https://elbrujolecturas.com/?ir=pregunta&utm_content=comenta-carta\n"
+                 "Este mensaje sale solo cuando alguien comenta CARTA. Si me escribís acá, te leo.")
+
+
+def es_carta(texto: str) -> bool:
+    """La palabra CARTA, con o sin mayúsculas, tilde, signos o emojis, en 3 palabras o menos."""
+    palabras = re.findall(r"[a-zñ]+", _plano(texto))
+    return 0 < len(palabras) <= 3 and "carta" in palabras
+
 
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F000-\U0001F2FF]")
 FUTURO = re.compile(r"\b(vas a (tener|encontrar|conseguir|lograr|recibir)|te va a (ir|llegar|pasar)|va a (pasar|llegar|volver))\b", re.I)
@@ -100,6 +118,8 @@ def borrador(comentario: str, pieza: str = "", cielo: dict | None = None,
         return {**base, "estado": "sin_respuesta", "tipo": "spam", "borrador": ""}
     if any(re.search(x, _plano(texto)) for x in filtros.CRISIS):
         return {**base, "estado": "delicado", "tipo": "crisis", "borrador": CRISIS_PUBLICA, "reglas": ["R6"]}
+    if es_carta(texto):
+        return {**base, "estado": "carta", "tipo": "pide_carta", "borrador": CARTA_PUBLICA, "mensaje": CARTA_PRIVADO}
     try:
         cielo = cielo if cielo is not None else _cielo_hoy()
         msg = armar_mensaje(texto, pieza, cielo)
