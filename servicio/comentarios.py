@@ -61,7 +61,10 @@ CARTA_PRIVADO = ("Hola, soy El Brujo. Me pediste la carta: acá me podés hacer 
                  "Este mensaje sale solo cuando alguien comenta CARTA. Si me escribís acá, te leo.")
 
 
-NEGACION = {"no", "nunca", "jamas", "ni", "nada"}
+NEGACION = {"nunca", "jamas", "ni", "nada"}
+NO_ESTIRADO = re.compile(r"^no+$")
+# Burlas que no son insultos de la pregunta gratis (lista propia de CARTA; filtros.INSULTO la usa también la pregunta).
+BURLA = {"trucha", "trucho", "basura", "bot", "mrd", "verso", "chamuyo", "fake", "falsa", "falso", "mentira", "humo", "estafa"}
 
 
 def es_carta(texto: str) -> bool:
@@ -70,7 +73,8 @@ def es_carta(texto: str) -> bool:
     palabras = re.findall(r"[a-zñ]+", plano)
     if not (0 < len(palabras) <= 3 and "carta" in palabras):
         return False
-    if NEGACION & set(palabras) or any(re.search(x, plano) for x in filtros.INSULTO):
+    if (NEGACION | BURLA) & set(palabras) or any(NO_ESTIRADO.match(w) for w in palabras) \
+            or any(re.search(x, plano) for x in filtros.INSULTO):
         return False
     return True
 
