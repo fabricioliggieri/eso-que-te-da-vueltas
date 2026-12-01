@@ -5,6 +5,8 @@ comentarios.py · respuestas a comentarios de Instagram, en borrador · v0.2 (1/
 v0.2 (1/12/2026): «Comentá CARTA». Ficha IA/PROPUESTA_comenta-CARTA_2026-12-01.md, OK de Fabricio con la opción B
 («OK, va con B»): un comentario que es la palabra CARTA (3 palabras o menos) devuelve el estado «carta» con los dos
 textos fijos aprobados, sin llamar al modelo; n8n publica la respuesta y manda el mensaje privado solo.
+v0.2.1 (1/12/2026): revisión de seguridad. CARTA no cuenta si el comentario trae una negación o un insulto
+(«no quiero carta», «carta chanta»): sigue el camino normal, con borrador y OK.
 
 Ficha aprobada por Fabricio el 26/11/2026 («OK a la ficha»): IA/PROPUESTA_n8n_comentarios-instagram_2026-11-26.md.
 Regla de tono: Identidad, fila «Sombra y empatía en las respuestas a comentarios» («Sí, va»).
@@ -33,7 +35,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 PROMPT_ESCRIBE = open(os.path.join(AQUI, "prompts", "comentario_v0.1.md"), encoding="utf-8").read()
 PROMPT_REVISA = open(os.path.join(AQUI, "prompts", "revisor_comentario_v0.1.md"), encoding="utf-8").read()
 TZ_AR = pytz.timezone("America/Argentina/Buenos_Aires")
-VERSION = "comentarios v0.2"
+VERSION = "comentarios v0.2.1"
 
 TIPOS = ["elogio", "pregunta_dato", "pide_lectura", "sombra_propia", "esceptico", "delicado",
          "conversacion", "insulto", "spam"]
@@ -59,10 +61,18 @@ CARTA_PRIVADO = ("Hola, soy El Brujo. Me pediste la carta: acá me podés hacer 
                  "Este mensaje sale solo cuando alguien comenta CARTA. Si me escribís acá, te leo.")
 
 
+NEGACION = {"no", "nunca", "jamas", "ni", "nada"}
+
+
 def es_carta(texto: str) -> bool:
     """La palabra CARTA, con o sin mayúsculas, tilde, signos o emojis, en 3 palabras o menos."""
-    palabras = re.findall(r"[a-zñ]+", _plano(texto))
-    return 0 < len(palabras) <= 3 and "carta" in palabras
+    plano = _plano(texto)
+    palabras = re.findall(r"[a-zñ]+", plano)
+    if not (0 < len(palabras) <= 3 and "carta" in palabras):
+        return False
+    if NEGACION & set(palabras) or any(re.search(x, plano) for x in filtros.INSULTO):
+        return False
+    return True
 
 
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F000-\U0001F2FF]")
