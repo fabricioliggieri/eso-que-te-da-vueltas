@@ -7,6 +7,9 @@ v0.2 (1/12/2026): «Comentá CARTA». Ficha IA/PROPUESTA_comenta-CARTA_2026-12-0
 textos fijos aprobados, sin llamar al modelo; n8n publica la respuesta y manda el mensaje privado solo.
 v0.2.1 (1/12/2026): revisión de seguridad. CARTA no cuenta si el comentario trae una negación o un insulto
 («no quiero carta», «carta chanta»): sigue el camino normal, con borrador y OK.
+v0.3 (4/12/2026): «sorteo». En el reel del sorteo (caption con sorteo.html, antes de SORTEO_CIERRE), un comentario que
+es solo etiquetas devuelve el estado «sorteo» con un texto fijo según cuántas personas etiquetó; n8n lo publica solo
+(Fabricio: «Sí, que salga solo»). Antes el modelo los marcaba spam y quedaban sin respuesta.
 
 Ficha aprobada por Fabricio el 26/11/2026 («OK a la ficha»): IA/PROPUESTA_n8n_comentarios-instagram_2026-11-26.md.
 Regla de tono: Identidad, fila «Sombra y empatía en las respuestas a comentarios» («Sí, va»).
@@ -23,9 +26,10 @@ Estados:
   frenado       el revisor no lo pasó dos veces: Fabricio escribe o descarta
   error         algo falló; n8n reintenta en la vuelta siguiente
   carta         pidió CARTA: textos fijos aprobados una vez; n8n los manda solos (v0.2)
+  sorteo        participación del sorteo (etiquetas): texto fijo; n8n lo publica solo (v0.3)
 """
 from __future__ import annotations
-import json, os, re
+import json, os, random, re
 from datetime import datetime
 import pytz
 
@@ -35,7 +39,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 PROMPT_ESCRIBE = open(os.path.join(AQUI, "prompts", "comentario_v0.1.md"), encoding="utf-8").read()
 PROMPT_REVISA = open(os.path.join(AQUI, "prompts", "revisor_comentario_v0.1.md"), encoding="utf-8").read()
 TZ_AR = pytz.timezone("America/Argentina/Buenos_Aires")
-VERSION = "comentarios v0.2.1"
+VERSION = "comentarios v0.3"
 
 TIPOS = ["elogio", "pregunta_dato", "pide_lectura", "sombra_propia", "esceptico", "delicado",
          "conversacion", "insulto", "spam"]
@@ -77,6 +81,46 @@ def es_carta(texto: str) -> bool:
             or any(re.search(x, plano) for x in filtros.INSULTO):
         return False
     return True
+
+
+# «Sorteo» (v0.3, 4/12/2026): en el reel del sorteo la consigna es etiquetar a dos personas, y el modelo tomaba esos
+# comentarios (solo «@alguien») como spam. Fabricio: «Sí, que salga solo». Textos fijos aprobados (cambiarlos lleva su OK).
+# Vale solo si el caption de la pieza nombra sorteo.html y antes del cierre (SORTEO_CIERRE, hora argentina).
+SORTEO_CIERRE = os.environ.get("SORTEO_CIERRE", "2026-12-10T21:00:00-03:00")
+SORTEO_COMPLETO = [
+    "Anotado. Si además seguís la cuenta, ya estás en el sorteo del jueves 10/12 a las 21 h. Suerte 🍀",
+    "Listo, quedó anotado. Si seguís la cuenta, entrás al sorteo del jueves 10/12 a las 21 h. Suerte 🍀",
+    "Anotado. Con la cuenta seguida, ya participás del sorteo del jueves 10/12 a las 21 h. Suerte 🍀",
+]
+SORTEO_INCOMPLETO = [
+    "Gracias. Para entrar al sorteo hacen falta dos personas etiquetadas: sumá una más en otro comentario, y seguí la cuenta.",
+    "Gracias por etiquetar. Para el sorteo son dos personas: etiquetá una más en otro comentario y seguí la cuenta.",
+]
+MENCION = re.compile(r"(?<![\w.])@[A-Za-z0-9._]{1,30}")   # no toma mails (x@gmail.com)
+CUENTA_PROPIA = "@elbrujo.cartas_astrales"
+
+
+def es_sorteo(texto: str, pieza: str, ahora: datetime | None = None) -> int:
+    """Cantidad de personas etiquetadas si el comentario es una participación del sorteo; 0 si no lo es.
+    Participación: reel cuyo caption nombra sorteo.html, antes del cierre, con al menos una @mención y, fuera de las
+    menciones, 4 palabras o menos, sin pregunta, sin negación ni insulto."""
+    if "sorteo.html" not in (pieza or "").lower():
+        return 0
+    ahora = ahora or datetime.now(TZ_AR)
+    try:
+        if ahora > datetime.fromisoformat(SORTEO_CIERRE):
+            return 0
+    except ValueError:
+        return 0
+    menciones = {m.lower().rstrip(".") for m in MENCION.findall(texto or "")} - {CUENTA_PROPIA}
+    if not menciones:
+        return 0
+    resto = _plano(MENCION.sub(" ", texto))
+    palabras = re.findall(r"[a-zñ]+", resto)
+    if len(palabras) > 4 or "?" in resto or (NEGACION | BURLA) & set(palabras) \
+            or any(NO_ESTIRADO.match(w) for w in palabras) or any(re.search(x, resto) for x in filtros.INSULTO):
+        return 0
+    return len(menciones)
 
 
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F000-\U0001F2FF]")
@@ -134,6 +178,12 @@ def borrador(comentario: str, pieza: str = "", cielo: dict | None = None,
         return {**base, "estado": "delicado", "tipo": "crisis", "borrador": CRISIS_PUBLICA, "reglas": ["R6"]}
     if es_carta(texto):
         return {**base, "estado": "carta", "tipo": "pide_carta", "borrador": CARTA_PUBLICA, "mensaje": CARTA_PRIVADO}
+    n = es_sorteo(texto, pieza)
+    if n:
+        completo = random.choice(SORTEO_COMPLETO)
+        return {**base, "estado": "sorteo", "tipo": "sorteo_completo" if n >= 2 else "sorteo_incompleto",
+                "borrador": completo if n >= 2 else random.choice(SORTEO_INCOMPLETO),
+                "borrador_completo": completo, "menciones": n}
     try:
         cielo = cielo if cielo is not None else _cielo_hoy()
         msg = armar_mensaje(texto, pieza, cielo)
