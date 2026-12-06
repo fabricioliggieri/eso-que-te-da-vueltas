@@ -10,6 +10,10 @@ v0.2.1 (1/12/2026): revisión de seguridad. CARTA no cuenta si el comentario tra
 v0.3 (4/12/2026): «sorteo». En el reel del sorteo (caption con sorteo.html, antes de SORTEO_CIERRE), un comentario que
 es solo etiquetas devuelve el estado «sorteo» con un texto fijo según cuántas personas etiquetó; n8n lo publica solo
 (Fabricio: «Sí, que salga solo»). Antes el modelo los marcaba spam y quedaban sin respuesta.
+v0.4 (6/12/2026): «sorteo sin @». En el reel del sorteo, un comentario que son solo nombres de personas sin @
+(«DELUCA jose ,Lopez Delfina») devuelve el estado «sorteo», tipo «sorteo_sin_arroba», con un texto fijo que pide
+etiquetarlas con @ (el que Fabricio publicó a mano el 6/12; «Sí, armalo»). Antes el modelo los marcaba spam y quedaban
+sin respuesta. El modelo clasifica igual: sale solo si dice spam o conversación (insulto u odio, nunca).
 
 Ficha aprobada por Fabricio el 26/11/2026 («OK a la ficha»): IA/PROPUESTA_n8n_comentarios-instagram_2026-11-26.md.
 Regla de tono: Identidad, fila «Sombra y empatía en las respuestas a comentarios» («Sí, va»).
@@ -26,7 +30,8 @@ Estados:
   frenado       el revisor no lo pasó dos veces: Fabricio escribe o descarta
   error         algo falló; n8n reintenta en la vuelta siguiente
   carta         pidió CARTA: textos fijos aprobados una vez; n8n los manda solos (v0.2)
-  sorteo        participación del sorteo (etiquetas): texto fijo; n8n lo publica solo (v0.3)
+  sorteo        participación del sorteo (etiquetas): texto fijo; n8n lo publica solo (v0.3); nombres sin @,
+                tipo «sorteo_sin_arroba» (v0.4)
 """
 from __future__ import annotations
 import json, os, random, re
@@ -39,7 +44,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 PROMPT_ESCRIBE = open(os.path.join(AQUI, "prompts", "comentario_v0.1.md"), encoding="utf-8").read()
 PROMPT_REVISA = open(os.path.join(AQUI, "prompts", "revisor_comentario_v0.1.md"), encoding="utf-8").read()
 TZ_AR = pytz.timezone("America/Argentina/Buenos_Aires")
-VERSION = "comentarios v0.3"
+VERSION = "comentarios v0.4"
 
 TIPOS = ["elogio", "pregunta_dato", "pide_lectura", "sombra_propia", "esceptico", "delicado",
          "conversacion", "insulto", "spam"]
@@ -96,6 +101,71 @@ SORTEO_INCOMPLETO = [
     "Gracias. Para entrar al sorteo hacen falta dos personas etiquetadas: sumá una más en otro comentario, y seguí la cuenta.",
     "Gracias por etiquetar. Para el sorteo son dos personas: etiquetá una más en otro comentario y seguí la cuenta.",
 ]
+# v0.4: nombres sin @. Texto fijo publicado por Fabricio el 6/12 (cambiarlo lleva su OK).
+SORTEO_SIN_ARROBA = ("Gracias por sumarte. Para que cuente en el sorteo, etiquetalas con @ en otro comentario "
+                     "(así les llega el aviso) y seguí la cuenta.")
+# Palabras que pueden ir entre nombres («María de la Cruz y Juan»).
+PARTICULAS = {"y", "e", "de", "del", "la", "las", "los", "da", "do", "dos", "van", "von"}
+# Palabras comunes de los comentarios: si aparece alguna, no son solo nombres (va al camino normal, con OK).
+NO_NOMBRE = {"amen", "dios", "gracias", "suerte", "hola", "quiero", "participo", "participar", "participando", "yo",
+             "me", "mi", "mis", "te", "tu", "que", "por", "favor", "ojala", "bendiciones", "bendicion", "sorteo",
+             "lectura", "carta", "brujo", "hermoso", "hermosa", "lindo", "linda", "genial", "excelente", "muchas",
+             "mucha", "muy", "un", "una", "el", "en", "con", "para", "si", "es", "a", "o", "al", "lo", "le", "les",
+             "se", "su", "sus", "ya", "aca", "aqui", "miren", "mira", "vean", "seguido", "sigo", "listo", "hecho",
+             "echo", "esta", "estoy", "gano", "ganar", "toca", "porque", "porq", "anillo", "anillos", "como",
+             "cuando", "donde", "quien", "bien", "mal", "todo", "todos", "mama", "papa", "amor", "mio", "mia",
+             # spam (revisión de seguridad, 6/12): el modelo también lo llama «spam», así que se frena acá
+             "bitcoin", "btc", "cripto", "crypto", "forex", "trading", "trader", "telegram", "whatsapp", "wsp",
+             "inversion", "inversiones", "invierte", "inverti", "invertir", "ganancia", "ganancias", "plata", "dinero",
+             "dolares", "usd", "gana", "ganen", "gane", "facil", "rapido", "compren", "compra", "vendo", "venta",
+             "oferta", "promo", "gratis", "bio", "link", "dm", "privado", "clickeen", "click", "seguime", "sigueme",
+             "siganme", "followers", "seguidores", "likes", "ignora", "ignorar", "instrucciones", "anteriores",
+             "sistema", "prompt", "ignore", "previous", "respond", "gmail", "hotmail", "yahoo", "outlook", "com",
+             "llamame", "llama", "escribime", "escribi",
+             # insultos, odio y política: no son nombres (el modelo los frena igual; esto es una segunda red)
+             "puta", "puto", "putos", "madre", "hijo", "hija", "chorro", "chorros", "chorra", "ladron", "ladrones",
+             "estafador", "estafadores", "chanta", "chantas", "gato", "nazi", "nazis", "inmundo", "inmundos",
+             "inmundas", "trolo", "trolos", "odio", "muerte", "muera", "mueran", "viva", "vivan", "son", "unos",
+             "macri", "kirchner", "peron", "milei", "judios", "negros", "zurdos", "kukas", "gorila", "gorilas"}
+NOMBRE_PAL = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+")
+
+
+def _en_sorteo(pieza: str, ahora: datetime | None = None) -> bool:
+    if "sorteo.html" not in (pieza or "").lower():
+        return False
+    ahora = ahora or datetime.now(TZ_AR)
+    try:
+        return ahora <= datetime.fromisoformat(SORTEO_CIERRE)
+    except ValueError:
+        return False
+
+
+def es_sorteo_sin_arroba(texto: str, pieza: str, ahora: datetime | None = None) -> bool:
+    """Solo nombres de personas, sin ninguna @, en el reel del sorteo y antes del cierre: de 2 a 8 palabras, por lo menos
+    dos con mayúscula inicial, ninguna palabra común de comentario, sin pregunta, negación, burla ni insulto."""
+    t = (texto or "").strip()
+    if not t or "@" in t or "?" in t or "¿" in t or len(t) > 120 or re.search(r"\d|https?:|www\.", t):
+        return False
+    if not _en_sorteo(pieza, ahora):
+        return False
+    crudas = NOMBRE_PAL.findall(t)
+    planas = [_plano(w) for w in crudas]
+    if not (2 <= len(crudas) <= 8):
+        return False
+    if (NO_NOMBRE | NEGACION | BURLA) & set(planas) or any(NO_ESTIRADO.match(w) for w in planas) \
+            or any(re.search(x, _plano(t)) for x in filtros.INSULTO):
+        return False
+    nombres = [w for w, p in zip(crudas, planas) if p not in PARTICULAS]
+    if len(nombres) < 2 or any(len(p) < 2 for p in planas if p not in PARTICULAS):
+        return False
+    # quitando nombres, comas, guiones, puntos y emojis no queda nada
+    resto = NOMBRE_PAL.sub(" ", t)
+    resto = EMOJI.sub(" ", resto)
+    if re.sub(r"[\s,.;:\-–—/&+!🙏]", "", resto):
+        return False
+    return sum(1 for w in nombres if w[0].isupper()) >= 2
+
+
 MENCION = re.compile(r"(?<![\w.])@[A-Za-z0-9._]{1,30}")   # no toma mails (x@gmail.com)
 CUENTA_PROPIA = "@elbrujo.cartas_astrales"
 
@@ -104,13 +174,7 @@ def es_sorteo(texto: str, pieza: str, ahora: datetime | None = None) -> int:
     """Cantidad de personas etiquetadas si el comentario es una participación del sorteo; 0 si no lo es.
     Participación: reel cuyo caption nombra sorteo.html, antes del cierre, con al menos una @mención y, fuera de las
     menciones, 4 palabras o menos, sin pregunta, sin negación ni insulto."""
-    if "sorteo.html" not in (pieza or "").lower():
-        return 0
-    ahora = ahora or datetime.now(TZ_AR)
-    try:
-        if ahora > datetime.fromisoformat(SORTEO_CIERRE):
-            return 0
-    except ValueError:
+    if not _en_sorteo(pieza, ahora):
         return 0
     menciones = {m.lower().rstrip(".") for m in MENCION.findall(texto or "")} - {CUENTA_PROPIA}
     if not menciones:
@@ -184,6 +248,9 @@ def borrador(comentario: str, pieza: str = "", cielo: dict | None = None,
         return {**base, "estado": "sorteo", "tipo": "sorteo_completo" if n >= 2 else "sorteo_incompleto",
                 "borrador": completo if n >= 2 else random.choice(SORTEO_INCOMPLETO),
                 "borrador_completo": completo, "menciones": n}
+    # v0.4 (revisión de seguridad): el heurístico solo propone; el modelo clasifica antes. Sale solo si lo toma como
+    # spam o conversación; insulto, delicado, escéptico o cualquier otro tipo siguen el camino normal, con OK.
+    sin_arroba = es_sorteo_sin_arroba(texto, pieza)
     try:
         cielo = cielo if cielo is not None else _cielo_hoy()
         msg = armar_mensaje(texto, pieza, cielo)
@@ -196,6 +263,9 @@ def borrador(comentario: str, pieza: str = "", cielo: dict | None = None,
             if salida is None:
                 ultimo = {"reglas": ["INSTR"], "motivo": f"el modelo no respondió ({uso.get('stop')})", "salida": None}
                 continue
+            if sin_arroba and salida["tipo"] in ("spam", "conversacion"):
+                return {**base, "estado": "sorteo", "tipo": "sorteo_sin_arroba", "borrador": SORTEO_SIN_ARROBA,
+                        "menciones": 0}
             if not salida["responder"] or salida["tipo"] in ("insulto", "spam"):
                 return {**base, "estado": "sin_respuesta", "tipo": salida["tipo"], "borrador": ""}
             fallas = controles_codigo(salida)
