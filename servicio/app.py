@@ -190,6 +190,29 @@ def mensaje(c: Conversacion, x_pregunta_token: str | None = Header(default=None)
     return mensajes.borrador([m.model_dump() for m in c.conversacion])
 
 
+class FirmaResend(BaseModel):
+    id: str = Field(max_length=200)
+    timestamp: str = Field(max_length=20)
+    firma: str = Field(max_length=2000)
+    cuerpo_b64: str = Field(max_length=2_000_000)
+
+
+@app.post("/firma-resend")
+def firma_resend(f: FirmaResend, x_pregunta_token: str | None = Header(default=None),
+                 x_resend_secreto: str | None = Header(default=None)):
+    """Comprueba la firma Svix de un aviso de Resend (v0.1, 7/12/2026, pedido Beta). El secreto llega de la
+    credencial de n8n en X-Resend-Secreto y no se guarda. Responde {"ok": bool, "motivo": str}."""
+    _autorizado(x_pregunta_token)
+    import base64, binascii
+    import firma_resend as fr
+    try:
+        cuerpo = base64.b64decode(f.cuerpo_b64, validate=True)
+    except (binascii.Error, ValueError):
+        return {"ok": False, "motivo": "cuerpo roto"}
+    ok, motivo = fr.verificar(x_resend_secreto or "", f.id, f.timestamp, f.firma, cuerpo)
+    return {"ok": ok, "motivo": motivo}
+
+
 class AltaLunas(BaseModel):
     email: str = Field(max_length=200)
     ip: str = Field(default="", max_length=64)
