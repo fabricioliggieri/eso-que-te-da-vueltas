@@ -10,7 +10,7 @@ Regla R8: sin hora de nacimiento no se publican Luna, Ascendente, MC ni pilar de
 """
 from __future__ import annotations
 import os, sys, json, math
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from functools import lru_cache
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -108,6 +108,15 @@ def cielo_del_dia(fecha: str) -> dict:
     }
 
 
+def retorno_cerca(pos_natal: dict, fecha_hoy: str, tz: str) -> list[str]:
+    """Saturno o Quirón con un pase exacto sobre su lugar natal a menos de un año, antes o después (motor,
+    pasos_exactos). Es la llave de la puerta «Retorno de Saturno o de Quirón» (versión C, 23/12/2026)."""
+    hoy = date.fromisoformat(fecha_hoy)
+    desde, hasta = (hoy - timedelta(days=365)).isoformat(), (hoy + timedelta(days=365)).isoformat()
+    return [k for k in ("Saturno", "Quirón")
+            if k in pos_natal and m.pasos_exactos(k, pos_natal[k]["grados"], desde, hasta, tz, "Conjunción")]
+
+
 def hechos(fecha_nac: str, hora_nac: str | None, lat: float, lon: float, tz: str,
            fecha_hoy: str | None = None) -> dict:
     """Todo lo que el Brujo puede usar para responder. Nada de esto viaja con email ni nombre."""
@@ -148,6 +157,7 @@ def hechos(fecha_nac: str, hora_nac: str | None, lat: float, lon: float, tz: str
         "bazi": {"dia_maestro": f"{dm['tronco']} · {dm['descripcion']} · {DM_IMAGEN.get(dm['tronco'], '')}"},
         "cielo_de_hoy": {k: v for k, v in cielo.items() if not k.startswith("_")},
         "cruces_de_hoy": cruces,
+        "retorno_cerca": retorno_cerca(A["pos"], fecha_hoy, tz),
     }
 
 

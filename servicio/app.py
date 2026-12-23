@@ -37,9 +37,9 @@ TZ_AR = pytz.timezone("America/Argentina/Buenos_Aires")
 app = FastAPI(title="El Brujo · Eso que te da vueltas", docs_url=None, redoc_url=None, openapi_url=None)
 CON_LIM = limites.abrir(os.path.join(DATOS, "limites.sqlite"))
 CON_LUG = lugares.abrir(os.path.join(DATOS, "lugares.sqlite"))
-ESCRIBIR = modelo.escritor(modelo.MODELO_SONNET)
-REVISAR = modelo.revisor()
-DETECTAR_CRISIS = modelo.detector_crisis()
+ESCRIBIR = modelo.escritor(modelo.MODELO_SONNET, rapido=True)
+REVISAR = modelo.revisor(rapido=True)
+DETECTAR_CRISIS = modelo.detector_crisis(rapido=True)
 
 
 class Pedido(BaseModel):
@@ -83,6 +83,7 @@ def salud():
 @app.post("/pregunta")
 def preguntar(p: Pedido, x_pregunta_token: str | None = Header(default=None)):
     _autorizado(x_pregunta_token)
+    modelo.empezar_plazo()
     if os.environ.get("PREGUNTA_ABIERTA", "no") != "si":
         return {"texto": filtros.RESPUESTAS["cerrada"], "estado": "cerrada", "registro": None}
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", p.email.strip()):
