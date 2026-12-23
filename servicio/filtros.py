@@ -8,7 +8,8 @@ v0.3 (20/11/2026): suma Colombia, México, Perú y Uruguay, ordena Argentina y e
 
 Filtros fijos, sin modelo. Corren ANTES de calcular y de llamar a la API:
 largo · crisis (R6) · no-pregunta e inyección (R7) · edad.
-Si uno salta, va una respuesta fija y la pregunta no viaja a Anthropic.
+Si uno salta, va una respuesta fija. Desde el 23/12/2026, salvo en la crisis explícita, antes se mira con Haiku si el
+texto muestra riesgo (pregunta.py): viaja solo el texto, sin mail ni fecha.
 Las crisis, además, no se guardan con su texto (brief v1.3, §3.2).
 """
 from __future__ import annotations

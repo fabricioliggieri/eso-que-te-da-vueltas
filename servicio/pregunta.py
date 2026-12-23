@@ -114,6 +114,12 @@ def responder(datos: dict, escribir, revisar, con, ahora: datetime | None = None
                 "respuesta_generada": None, "tipo": None, "puerta": None, "regla": "", "alerta": False, "reintento": ""}
 
     fijo = filtros.revisar(datos["pregunta"], datos["fecha"], ahora.date())
+    if fijo and fijo["tipo"] != "crisis":
+        # Un insulto, una edad o un largo no tapan el riesgo dicho de forma indirecta (OK de Fabricio, 23/12/2026:
+        # «Sí, sumalo»). Sale como la crisis explícita: estado «fijo», sin texto guardado ni fila de visitante.
+        riesgo = _hay_riesgo(detectar_crisis, datos["pregunta"])
+        if riesgo:
+            fijo = {"tipo": "crisis", "regla": riesgo, "texto": filtros.RESPUESTAS["crisis"], "guardar_texto": False}
     if fijo:
         if not fijo["guardar_texto"]:
             registro["pregunta"] = f"[{fijo['tipo']}: texto no guardado]"
