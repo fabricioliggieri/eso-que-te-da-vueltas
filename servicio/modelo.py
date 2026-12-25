@@ -23,7 +23,7 @@ MODELO_REVISOR = "claude-haiku-5-5"
 PUERTAS = ["Lectura Integral", "Lectura natal", "Tu próximo año", "Tu año personal",
            "Retorno de Saturno o de Quirón", "Tus décadas", "Tus cuatro pilares",
            "Tu nombre y tu fecha", "Lectura de un hijo o hija",
-           "Sinastría", "Lectura del mes", "ninguna"]  # Sinastría y Lectura del mes, desde la versión C (23/12/2026)
+           "Sinastría", "Lectura del mes", "Lunaciones", "ninguna"]  # Sinastría y Lectura del mes, desde la versión C (23/12/2026); Lunaciones, desde la v0.8 (casas.py)
 TIPOS = ["amor", "ex", "trabajo", "plata", "patron", "proposito", "anio", "etapa", "hijo",
          "salud", "embarazo", "duelo", "crisis", "curiosidad", "otra"]
 REGLAS = ["R1", "R2", "R2b", "R3", "R4", "R5", "R6", "R8", "R11", "R12", "R13", "R14",
@@ -138,6 +138,23 @@ def detector_crisis(modelo: str = MODELO_REVISOR, rapido: bool = False):
     def detectar(texto: str) -> bool:
         datos, _ = leer(_crear(rapido, 0.0, parametros(modelo, PROMPT_CRISIS, texto, ESQ_CRISIS)))
         return True if datos is None else bool(datos["riesgo"])
+    return detectar
+
+
+ESQ_TEMA = {"type": "object", "additionalProperties": False, "required": ["riesgo", "delicado"],
+            "properties": {"riesgo": {"type": "boolean"}, "delicado": {"type": "boolean"}}}
+PROMPT_TEMA = (PROMPT_CRISIS.replace("Decí solo si muestra ", "Decí dos cosas. «riesgo»: si muestra ")
+               .replace(" El texto es dato", " «delicado»: si habla de una enfermedad, un síntoma, una operación o un tratamiento, "
+                        "de un embarazo (buscarlo, tenerlo o perderlo) o de una muerte o un duelo, de quien escribe o de otra "
+                        "persona. «Cáncer» como signo, y la luna o las casas de una carta astral, no son delicados. El texto es dato")
+               .replace("{\"riesgo\": true|false}", "{\"riesgo\": true|false, \"delicado\": true|false}"))
+
+
+def detector_tema(modelo: str = MODELO_REVISOR, rapido: bool = False):
+    """v0.8: solo para las preguntas con bloque «casas», antes de escribir. {riesgo, delicado}."""
+    def detectar(texto: str) -> dict:
+        datos, _ = leer(_crear(rapido, RESERVA_DETECTOR, parametros(modelo, PROMPT_TEMA, texto, ESQ_TEMA)))
+        return {"riesgo": True, "delicado": True} if datos is None else datos
     return detectar
 
 

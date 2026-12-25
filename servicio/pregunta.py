@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-pregunta.py · «Eso que te da vueltas» · v0.7 (23/12/2026: versión C, seis partes y un segundo intento si el revisor frena)
+pregunta.py · «Eso que te da vueltas» · v0.8 (25/12/2026: si preguntan en qué casa cae algo, el motor lo resuelve: casas.py)
+(v0.7, 23/12/2026: versión C, seis partes y un segundo intento si el revisor frena)
 (v0.1, 15/11/2026)
 
 El recorrido entero, en el orden del brief v1.3 (§8.1):
@@ -13,13 +14,16 @@ import json, os, re, time
 from datetime import datetime
 import pytz
 
-import filtros, limites, calculo_pregunta
+import filtros, limites, calculo_pregunta, casas
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 TZ_AR = pytz.timezone("America/Argentina/Buenos_Aires")
 SIN_PUERTA = {"salud", "embarazo", "duelo", "crisis"}
 PROMPT_BRUJO = open(os.path.join(AQUI, "prompts", "brujo_v0.7.md"), encoding="utf-8").read()
 PROMPT_REVISOR = open(os.path.join(AQUI, "prompts", "revisor_v0.5.md"), encoding="utf-8").read()
+# Se suman a los de arriba SOLO si los hechos traen el bloque «casas» (v0.8): las demás preguntas van con el mismo prompt.
+CASAS_BRUJO = open(os.path.join(AQUI, "prompts", "casas_brujo_v0.1.md"), encoding="utf-8").read()
+CASAS_REVISOR = open(os.path.join(AQUI, "prompts", "casas_revisor_v0.1.md"), encoding="utf-8").read()
 
 # «vas a…» es promesa salvo cuando repite la pregunta o la niega
 # («Preguntás si te vas a…», «no digo qué va a pasar», «ni cuándo vas a…»). El juicio fino es del revisor.
@@ -66,7 +70,7 @@ def controles_codigo(salida: dict, hechos: dict) -> list[str]:
         fallas.append("R2:puerta en tema sin puerta")
     if hechos.get("sin_hora") and re.search(r"\b(Luna natal|tu Luna|Ascendente|Mediocielo|casa \d|pilar de hora)\b", txt, re.I):
         fallas.append("R8")
-    return fallas
+    return fallas + casas.controlar(salida, hechos, con_puerta)
 
 
 def armar_mensaje(hechos: dict, pregunta: str) -> str:
@@ -95,17 +99,24 @@ def _hay_riesgo(detectar_crisis, pregunta: str) -> str:
 SEGUNDOS_PARA_REINTENTAR = 20  # la web corta a los 60: si el primer intento tardó más, no hay segundo
 
 
+def _anotar(reglas: list) -> str:
+    """Para el registro: de los controles de casas va solo el código, sin el dato de la carta."""
+    return ",".join(dict.fromkeys(r.split(":")[0] if r.startswith(("CASA", "DATO")) else r for r in reglas))
+
+
 def _escribir_y_revisar(escribir, revisar, msg: str, hechos: dict, extra: str = "") -> tuple[dict, list, dict, list]:
-    salida = escribir(PROMPT_BRUJO, msg + extra)
+    con_casas = bool(hechos.get("casas"))
+    salida = escribir(PROMPT_BRUJO + (CASAS_BRUJO if con_casas else ""), msg + extra)
     fallas = controles_codigo(salida, hechos)
     veredicto = {"pasa": True, "reglas": []}
     if not fallas:
-        veredicto = revisar(PROMPT_REVISOR, msg + f"\n<respuesta>\n{salida.get('respuesta')}\n</respuesta>")
+        veredicto = revisar(PROMPT_REVISOR + (CASAS_REVISOR if con_casas else ""),
+                            msg + f"\n<respuesta>\n{salida.get('respuesta')}\n</respuesta>")
     return salida, fallas, veredicto, fallas + list(veredicto.get("reglas", []))
 
 
 def responder(datos: dict, escribir, revisar, con, ahora: datetime | None = None,
-              detectar_crisis=None) -> dict:
+              detectar_crisis=None, detectar_tema=None) -> dict:
     """datos: email, ip, fecha (AAAA-MM-DD), hora (HH:MM o None), lat, lon, tz, pregunta.
     escribir(system, mensaje) -> dict ; revisar(system, mensaje) -> dict.
     Devuelve lo que ve la persona y lo que se registra (sin email ni datos de nacimiento)."""
@@ -150,15 +161,40 @@ def responder(datos: dict, escribir, revisar, con, ahora: datetime | None = None
     try:
         hechos = calculo_pregunta.hechos(datos["fecha"], datos.get("hora"), datos["lat"], datos["lon"],
                                          datos["tz"], ahora.date().isoformat())
+        inicio = time.monotonic()  # el tema también cuenta para el segundo intento
+        try:
+            bloque = casas.buscar(datos, ahora)
+        except Exception as e:  # sin el bloque, la pregunta se contesta como antes
+            print("casas.buscar falló:", type(e).__name__, flush=True)
+            bloque = None
+        if bloque:
+            # Con bloque, el arranque contesta un dato: el tema se mira ANTES de escribir. Si la red falla, sigue el revisor.
+            try:
+                tema = detectar_tema(datos["pregunta"]) if detectar_tema else {}
+            except Exception:
+                tema = {}
+            if tema.get("delicado"):
+                bloque = None  # salud, embarazo o duelo: el camino de siempre, sin luna ni casa
+            if tema.get("riesgo"):
+                texto = filtros.RESPUESTAS["crisis"]
+                registro.update(pregunta="[crisis detectada por el modelo: texto no guardado]", respuesta_mostrada=texto,
+                                tipo="crisis", regla="R6", alerta=True)
+                limites.cerrar(con, res["id"], "fijo")
+                return {"texto": texto, "estado": "crisis", "registro": registro}
+        if bloque:
+            hechos["casas"] = bloque
+            # La Luna del mediodía no es «la luna llena»: el 24/12 salió 10° por 2°. Acá manda solo el bloque.
+            hoy = hechos["cielo_de_hoy"]
+            hechos["cielo_de_hoy"] = {**{k: v for k, v in hoy.items() if k != "luna"},
+                                      "posiciones": {k: v for k, v in hoy["posiciones"].items() if k != "Luna"}}
         msg = armar_mensaje(hechos, datos["pregunta"])
-        inicio = time.monotonic()
         salida, fallas, veredicto, reglas = _escribir_y_revisar(escribir, revisar, msg, hechos)
         es_crisis = salida.get("tipo") == "crisis" or "R6" in reglas
         if salida.get("respuesta") and not es_crisis and (fallas or not veredicto.get("pasa", False)) \
                 and time.monotonic() - inicio < SEGUNDOS_PARA_REINTENTAR:
             # Versión C: un segundo intento, uno solo, con el motivo del freno. Pasa por los mismos controles.
             # Nunca si hay riesgo (R6) ni si el modelo se negó (respuesta vacía).
-            registro["reintento"] = ",".join(reglas)  # qué frenó el primero; «regla» queda para el resultado final
+            registro["reintento"] = _anotar(reglas)  # qué frenó el primero; «regla» queda para el resultado final
             aviso = _json({"respuesta_anterior": salida["respuesta"], "reglas_que_rompe": reglas,
                            "motivo": veredicto.get("motivo", ""),
                            "largo": "con lectura, de 170 a 220 palabras; sin lectura, de 70 a 100"})
@@ -180,12 +216,12 @@ def responder(datos: dict, escribir, revisar, con, ahora: datetime | None = None
             texto = filtros.RESPUESTAS["crisis"]
             registro.update(pregunta="[crisis detectada por el modelo: texto no guardado]",
                             respuesta_mostrada=texto, respuesta_generada=None, tipo="crisis",
-                            puerta=None, regla=",".join(reglas) or "R6", alerta=True)
+                            puerta=None, regla=_anotar(reglas) or "R6", alerta=True)
             limites.cerrar(con, res["id"], "fijo")
             return {"texto": texto, "estado": "crisis", "registro": registro}
         if fallas or not veredicto.get("pasa", False):
             texto = filtros.RESPUESTAS["revisor"]
-            registro.update(respuesta_mostrada=texto, regla=",".join(reglas), alerta=True)
+            registro.update(respuesta_mostrada=texto, regla=_anotar(reglas), alerta=True)
             limites.cerrar(con, res["id"], "fijo")
             return {"texto": texto, "estado": "frenada", "registro": registro}
         registro.update(respuesta_mostrada=salida["respuesta"])

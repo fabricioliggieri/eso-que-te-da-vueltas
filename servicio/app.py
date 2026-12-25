@@ -40,6 +40,7 @@ CON_LUG = lugares.abrir(os.path.join(DATOS, "lugares.sqlite"))
 ESCRIBIR = modelo.escritor(modelo.MODELO_SONNET, rapido=True)
 REVISAR = modelo.revisor(rapido=True)
 DETECTAR_CRISIS = modelo.detector_crisis(rapido=True)
+DETECTAR_TEMA = modelo.detector_tema(rapido=True)
 
 
 class Pedido(BaseModel):
@@ -101,7 +102,8 @@ def preguntar(p: Pedido, x_pregunta_token: str | None = Header(default=None)):
                 "estado": "dato", "registro": None}
     datos = {"email": p.email, "ip": p.ip, "fecha": p.fecha, "hora": p.hora, "pregunta": p.pregunta,
              "lat": lug["lat"], "lon": lug["lon"], "tz": lug["tz"]}
-    r = pregunta.responder(datos, ESCRIBIR, REVISAR, CON_LIM, detectar_crisis=DETECTAR_CRISIS)
+    r = pregunta.responder(datos, ESCRIBIR, REVISAR, CON_LIM, detectar_crisis=DETECTAR_CRISIS,
+                           detectar_tema=DETECTAR_TEMA)
     r.pop("error", None)  # el detalle técnico no sale del servicio
     if r.get("registro"):
         r["registro"]["estado"] = r["estado"]
